@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>YAS-TECH | Mini BOT — Pairing</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #070b07; color: #eafff3; min-height: 100vh; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #1d3a24; font-size: 12px; color: #8fbf9a; flex-wrap: wrap; gap: 8px; }
+  .topbar b { color: #00e676; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge { border: 1px solid #1d6b48; border-radius: 20px; padding: 4px 10px; font-size: 11px; color: #a8d8bc; }
+  .badge.red { border-color: #ff2d2d; color: #ff6b6b; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 28px 18px 48px; text-align: center; }
+  .logo { font-size: 34px; font-weight: 900; letter-spacing: 1px; margin: 0; }
+  .logo span { color: #00e676; }
+  .logo em { color: #ff2d2d; font-style: normal; }
+  p.sub { color: #a8d8bc; margin: 8px 0 4px; line-height: 1.5; }
+  p.powered { color: #ff6b6b; font-size: 13px; margin: 0 0 22px; letter-spacing: 1px; }
+  /* 3 steps, like raza-smd.free.je: 1 Server, 2 Number, 3 Code */
+  .steps { display: flex; gap: 10px; margin: 0 0 18px; }
+  .step { flex: 1; background: #0b1f11; border: 1px solid #1d6b48; border-radius: 12px; padding: 12px 6px; }
+  .step.active { border-color: #00e676; box-shadow: 0 0 0 1px #00e676; }
+  .step.done { border-color: #00e676; background: #0d2b18; }
+  .step .num { width: 26px; height: 26px; border-radius: 50%; background: #1d6b48; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; margin-bottom: 6px; }
+  .step.active .num { background: #00e676; color: #062e1f; }
+  .step.done .num { background: #ff2d2d; color: #fff; }
+  .step .lbl { font-size: 12px; font-weight: 700; }
+  .step .st { font-size: 11px; color: #8fbf9a; margin-top: 2px; }
+  .card { background: #0b1f11; border: 1px solid #1d6b48; border-radius: 16px; padding: 20px; margin-bottom: 16px; text-align: left; }
+  label { display: block; font-size: 13px; color: #a8d8bc; margin: 0 0 6px; }
+  .row { display: flex; gap: 10px; }
+  select, input { width: 100%; padding: 13px 12px; border-radius: 10px; border: 1px solid #2a7a54; background: #070b07; color: #fff; font-size: 16px; }
+  select { flex: 0 0 128px; }
+  button { width: 100%; padding: 14px; border: 0; border-radius: 10px; background: #00e676; color: #062e1f; font-size: 16px; font-weight: 800; cursor: pointer; margin-top: 14px; }
+  button:disabled { opacity: .6; cursor: wait; }
+  button.secondary { background: transparent; border: 1px solid #ff2d2d; color: #ff6b6b; margin-top: 10px; }
+  #codeBox { display: none; text-align: center; }
+  #code { font-size: 38px; letter-spacing: 4px; font-weight: 800; margin: 10px 0 4px; color: #00e676; }
+  #forNumber { font-size: 16px; color: #ff6b6b; font-weight: 800; }
+  #countdown { color: #a8d8bc; margin: 6px 0 0; }
+  #countdown.expired { color: #ff6b6b; font-weight: 700; }
+  #status { text-align: center; color: #a8d8bc; min-height: 20px; margin-top: 10px; }
+  #error { display: none; background: #3d0d0d; border: 1px solid #ff2d2d; border-radius: 10px; padding: 12px; margin-top: 14px; line-height: 1.5; color: #ffb3b3; }
+  ol { line-height: 1.7; color: #d6f5e3; margin: 0; padding-left: 20px; }
+  .warn { background: #2b0d0d; border: 1px solid #ff2d2d; border-radius: 10px; padding: 12px; line-height: 1.5; color: #ffb3b3; text-align: left; }
+  .warn b { color: #ff6b6b; }
+  small { color: #a8d8bc; }
+  .foot { color: #5f7a66; font-size: 12px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div><b>YAS-TECH</b> &nbsp;•&nbsp; Secure &nbsp;•&nbsp; Fast &nbsp;•&nbsp; Reliable</div>
+  <div class="badges"><span class="badge">🌐 Language: EN</span><span class="badge">🌙 Dark</span><span class="badge red">● Live</span></div>
+</div>
+
+<div class="wrap">
+  <h1 class="logo">YAS<span>-</span><em>TECH</em></h1>
+  <p class="sub">Connect your WhatsApp<br>Get a live pairing code — no QR, no owner number.</p>
+  <p class="powered">ᴘᴏᴡᴇʀᴇᴅ ʙʏ YAS-TECH ⚡</p>
+
+  <div class="steps">
+    <div class="step active" id="step1"><div class="num">1</div><div class="lbl">Server</div><div class="st" id="serverStatus">Checking…</div></div>
+    <div class="step" id="step2"><div class="num">2</div><div class="lbl">Number</div><div class="st">Enter yours</div></div>
+    <div class="step" id="step3"><div class="num">3</div><div class="lbl">Code</div><div class="st">60 sec only</div></div>
+  </div>
+
+  <div class="card">
+    <label>WhatsApp Number — include your country code, no + or 00</label>
+    <div class="row">
+      <select id="cc">
+        <option value="255" selected>+255 Tanzania</option>
+        <option value="254">+254 Kenya</option>
+        <option value="256">+256 Uganda</option>
+        <option value="234">+234 Nigeria</option>
+        <option value="27">+27 South Africa</option>
+        <option value="1">+1 USA / Canada</option>
+        <option value="44">+44 UK</option>
+        <option value="91">+91 India</option>
+        <option value="62">+62 Indonesia</option>
+        <option value="92">+92 Pakistan</option>
+        <option value="233">+233 Ghana</option>
+        <option value="260">+260 Zambia</option>
+      </select>
+      <input id="number" type="tel" inputmode="numeric" placeholder="712345678" autocomplete="tel">
+    </div>
+    <small>Type your number without the leading 0. Example: with +255, type 712345678 — not 0712345678.</small>
+    <button id="getBtn" onclick="getCode()">Get pairing code</button>
+    <div id="error"></div>
+
+    <div id="codeBox">
+      <div style="color:#a8d8bc;font-size:13px;margin-top:14px">YOUR PAIRING CODE — for</div>
+      <div id="forNumber"></div>
+      <div id="code"></div>
+      <div id="countdown"></div>
+      <button class="secondary" onclick="copyCode()">Copy code</button>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">How to enter the code</h3>
+    <ol>
+      <li>Open WhatsApp on <b>that same phone</b> — the number shown above.</li>
+      <li>Tap <b>Settings → Linked Devices</b>.</li>
+      <li>Tap <b>Link a Device</b>.</li>
+      <li>Tap <b>Link with phone number instead</b> (at the bottom).</li>
+      <li>Enter the code above within <b>60 seconds</b>.</li>
+      <li>After it links, send <b>.ping</b> to test the bot.</li>
+    </ol>
+  </div>
+
+  <div class="warn"><b>Important:</b> the code only works for the exact number shown above, on that same phone, within 60 seconds. If WhatsApp says the number is wrong, it means you typed a different number here than the phone you are linking — or the code expired. Get a fresh code and try again.</div>
+  <div class="foot">YAS-TECH • 1 command: .ping • Baileys 7.0.2 • Node 22+</div>
+</div>
+
+<script>
+let currentCode = '';
+let timer = null;
+let pollTimer = null;
+
+function showError(msg) {
+  const el = document.getElementById('error');
+  el.style.display = 'block';
+  el.textContent = msg;
+}
+function clearError() {
+  const el = document.getElementById('error');
+  el.style.display = 'none';
+  el.textContent = '';
+}
+function setStep(n) {
+  [1,2,3].forEach(i => {
+    const el = document.getElementById('step' + i);
+    el.classList.remove('active','done');
+    if (i < n) el.classList.add('done');
+    if (i === n) el.classList.add('active');
+  });
+}
+
+async function checkServer() {
+  try {
+    const res = await fetch('/health');
+    const data = await res.json();
+    document.getElementById('serverStatus').textContent = data.ok ? '● Online' : 'Offline';
+  } catch (_) {
+    document.getElementById('serverStatus').textContent = 'Offline';
+  }
+}
+checkServer();
+
+async function getCode() {
+  clearError();
+  const cc = document.getElementById('cc').value;
+  const number = document.getElementById('number').value.trim();
+  if (!number) { showError('Type your WhatsApp number first.'); return; }
+  setStep(2);
+  const btn = document.getElementById('getBtn');
+  btn.disabled = true;
+  btn.textContent = 'Generating your pair code…';
+  document.getElementById('status').textContent = '';
+  try {
+    const res = await fetch('/api/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ countryCode: cc, number })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to get a code.');
+    currentCode = data.code;
+    document.getElementById('code').textContent = data.code;
+    document.getElementById('forNumber').textContent = data.displayPhone;
+    document.getElementById('codeBox').style.display = 'block';
+    setStep(3);
+    startCountdown(60);
+    startPolling(data.phone);
+    document.getElementById('status').textContent = 'Code is live — enter it in WhatsApp now.';
+  } catch (e) {
+    showError(e.message);
+    setStep(2);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Get pairing code';
+  }
+}
+
+function startCountdown(seconds) {
+  clearInterval(timer);
+  const el = document.getElementById('countdown');
+  el.classList.remove('expired');
+  let left = seconds;
+  el.textContent = 'Expires in ' + left + ' seconds — get a new code after that.';
+  timer = setInterval(() => {
+    left--;
+    if (left <= 0) {
+      clearInterval(timer);
+      el.classList.add('expired');
+      el.textContent = 'Code expired. Tap “Get pairing code” again for a fresh one.';
+      document.getElementById('status').textContent = '';
+    } else {
+      el.textContent = 'Expires in ' + left + ' seconds — get a new code after that.';
+    }
+  }, 1000);
+}
+
+function startPolling(phone) {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    try {
+      const res = await fetch('/api/status?phone=' + encodeURIComponent(phone));
+      const data = await res.json();
+      if (data.status === 'linked') {
+        clearInterval(pollTimer);
+        clearInterval(timer);
+        document.getElementById('status').textContent = '✅ Linked! Your WhatsApp is now connected to YAS-TECH. Send .ping to test it.';
+      }
+    } catch (_) {}
+  }, 5000);
+}
+
+function copyCode() {
+  if (!currentCode) return;
+  navigator.clipboard.writeText(currentCode.replace('-', '')).then(() => {
+    document.getElementById('status').textContent = 'Code copied.';
+  });
+}
+document.getElementById('number').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') getCode();
+});
+</script>
+</body>
+</html>
