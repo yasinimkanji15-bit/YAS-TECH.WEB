@@ -1,1 +1,9 @@
-{"dependencies":{"@whiskeysockets/baileys":"7.0.2","pino":"8.19.0"},"description":"YAS-TECH — WhatsApp bot with live pairing website. One command only: .ping","engines":{"node":">=22 <25"},"main":"index.js","name":"yas-tech","scripts":{"start":"node index.js"},"version":"1.0.0"}
+{
+  "name": "yas-tech",
+  "version": "2.0.0",
+  "description": "YAS-TECH multi-user WhatsApp pairing website and bot",
+  "main": "index.js",
+  "scripts": { "start": "node index.js" },
+  "engines": { "node": ">=22 <25" },
+  "dependencies": { "whatsapp-web.js": "1.34.8" }
+}
