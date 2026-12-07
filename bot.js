@@ -26,17 +26,38 @@ function loadCommands() {
   return global.commands.size;
 }
 async function messageHandler(client, msg) {
-  if (!msg || msg.fromMe || !msg.body) return;
-  const body = String(msg.body).trim();
+  if (!msg) return { handled: false, reason: 'empty-message' };
+  if (msg.fromMe) return { handled: false, reason: 'from-me' };
+
+  // whatsapp-web.js normally exposes incoming text as msg.body. Keep a
+  // fallback for message objects whose serialized data contains the body.
+  const body = String(msg.body || msg._data?.body || '').trim();
+  if (!body) return { handled: false, reason: 'empty-body' };
+
   const prefix = global.botConfig.prefix;
-  if (!body.startsWith(prefix)) return;
+  if (!body.startsWith(prefix)) return { handled: false, reason: 'no-prefix' };
+
   const parts = body.slice(prefix.length).trim().split(/\s+/);
   const requested = (parts.shift() || '').toLowerCase();
-  if (!requested) return;
+  if (!requested) return { handled: false, reason: 'empty-command' };
+
   const name = global.aliases.get(requested) || requested;
   const command = global.commands.get(name);
-  if (!command) return;
-  const ctx = { pushname: msg._data?.notifyName || msg.author || 'User', sender: msg.author || msg.from, body, prefix, footer: 'YAS-TECH' };
+  if (!command) {
+    console.log(`[YAS-TECH] Unknown command "${requested}" from ${msg.from || 'unknown'}`);
+    return { handled: false, reason: 'unknown-command' };
+  }
+
+  const ctx = {
+    pushname: msg._data?.notifyName || msg._data?.pushname || msg.author || 'User',
+    sender: msg.author || msg.from,
+    body,
+    prefix,
+    footer: 'YAS-TECH',
+  };
+  console.log(`[YAS-TECH] Running .${name} for ${msg.from || 'unknown'}`);
   await command.execute(client, msg, parts, ctx);
+  console.log(`[YAS-TECH] Command .${name} completed for ${msg.from || 'unknown'}`);
+  return { handled: true, command: name };
 }
 module.exports = { loadCommands, messageHandler, settings, PREFIX };

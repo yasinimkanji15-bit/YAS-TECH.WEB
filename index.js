@@ -82,13 +82,24 @@ function makeClient(phone, { pairing = false } = {}) {
     takeoverOnConflict: true,
     takeoverTimeoutMs: 10_000,
   });
-  client.on('message', msg => messageHandler(client, msg).catch(err => console.error('[YAS-TECH] Message handler:', err.message)));
+  client.on('message', async msg => {
+    // Log metadata only; never write message contents or pairing credentials to logs.
+    const textBody = String(msg?.body || msg?._data?.body || '').trim();
+    console.log(`[YAS-TECH] Incoming message event for +${phone}: from=${msg?.from || 'unknown'}, type=${msg?.type || 'unknown'}, text=${Boolean(textBody)}, prefix=${textBody.startsWith(process.env.PREFIX || settings.prefix || '.')}`);
+    try {
+      const result = await messageHandler(client, msg);
+      if (!result?.handled) console.log(`[YAS-TECH] Message ignored for +${phone}: ${result?.reason || 'not-handled'}`);
+    } catch (err) {
+      console.error(`[YAS-TECH] Message handler failed for +${phone}:`, err.stack || err.message);
+      try { await msg.reply('YAS-TECH imepokea ujumbe lakini command imeshindwa. Tafadhali jaribu tena baadaye.'); } catch (_) {}
+    }
+  });
   client.on('ready', () => {
     const entry = sessions.get(phone);
     if (entry) { entry.status = 'linked'; entry.code = ''; entry.expiresAt = 0; }
     registry[id] = { phone, linkedAt: new Date().toISOString() };
     try { saveRegistry(); } catch (e) { console.error('[YAS-TECH] Could not save session registry:', e.message); }
-    console.log(`[YAS-TECH] WhatsApp client ready for +${phone}`);
+    console.log(`[YAS-TECH] WhatsApp client ready for +${phone}; message listener active; commands=${global.commands.size}; prefix=${global.botConfig.prefix}`);
   });
   client.on('authenticated', () => console.log(`[YAS-TECH] Authenticated +${phone}`));
   client.on('auth_failure', reason => {
@@ -174,7 +185,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(html);
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return sendJson(res, 200, { ok: true, service: 'yas-tech-pairing', bot: 'YAS-TECH', commands: global.commands.size, sessions: activeCount(), maxSessions: MAX_ACTIVE_SESSIONS, node: process.version, uptimeSeconds: Math.round(process.uptime()) });
+      return sendJson(res, 200, { ok: true, service: 'yas-tech-pairing', bot: 'YAS-TECH', commands: [...global.commands.keys()], sessions: activeCount(), maxSessions: MAX_ACTIVE_SESSIONS, node: process.version, uptimeSeconds: Math.round(process.uptime()) });
     }
     if (req.method === 'GET' && url.pathname === '/api/status') {
       const phone = normalizePhone(url.searchParams.get('phone') || '', '');
