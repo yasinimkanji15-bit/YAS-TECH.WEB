@@ -15,10 +15,8 @@
 //  c) Numbers are normalised ONE way: digits only, leading 0 stripped,
 //     country code added once. 0712345678 + 255 -> 255712345678.
 //  d) Codes expire in ~60 seconds. The page counts down from 60.
-//  e) If the socket drops AFTER a code was issued, do NOT reconnect with a
-//     new socket — WhatsApp ties the code to the old socket, so a new socket
-//     makes WhatsApp say "check the phone number / get a new code".
-//     The session ends and the user requests a fresh code instead.
+//  e) Pairing code is requested once, only after the WebSocket is open.
+//     A failed socket is discarded; a retry starts a fresh session.
 //  f) No owner number needed. Each visitor pairs their OWN number.
 const http = require('http');
 const fs = require('fs');
@@ -40,13 +38,15 @@ const CODE_TTL_MS = 60 * 1000;
 if (!fs.existsSync(SESSIONS_DIR)) fs.mkdirSync(SESSIONS_DIR, { recursive: true });
 
 function normalizePhone(input, countryCode) {
-  const cc = String(countryCode || '').replace(/[^0-9]/g, '');
-  let digits = String(input || '').replace(/[^0-9]/g, '');
+  const cc = String(countryCode || '').replace(/\D/g, '');
+  let digits = String(input || '').replace(/\D/g, '');
   if (!digits) return '';
-  if (cc && digits.startsWith(cc)) return digits;
+
+  // Strip an already-entered country code first, then remove the national
+  // trunk prefix (e.g. 0 in 0712...) and add the country code exactly once.
+  if (cc && digits.startsWith(cc)) digits = digits.slice(cc.length);
   digits = digits.replace(/^0+/, '');
-  if (cc) return cc + digits;
-  return digits;
+  return cc ? cc + digits : digits;
 }
 
 function isValidPhone(normalized) {
@@ -84,14 +84,41 @@ function closeSession(phone, { deleteFolder = false } = {}) {
   }
 }
 
-async function createPairingSession(phone) {
+function waitForSocketOpen(sock, entry, timeoutMs = 15000) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const timer = setInterval(() => {
+      if (entry.status === 'closed' || sessions.get(entry.phone) !== entry) {
+        clearInterval(timer);
+        return reject(new Error('Connection closed before pairing was ready'));
+      }
+      const readyState = sock.ws && sock.ws.readyState;
+      // Baileys uses the ws WebSocket; OPEN is 1. Do not request a code on a
+      // socket that is still connecting or has already closed.
+      if (readyState === 1) {
+        clearInterval(timer);
+        return resolve();
+      }
+      if (readyState === 3) {
+        clearInterval(timer);
+        return reject(new Error('WhatsApp WebSocket closed before pairing was ready'));
+      }
+      if (Date.now() - started >= timeoutMs) {
+        clearInterval(timer);
+        return reject(new Error('Timed out waiting for WhatsApp connection'));
+      }
+    }, 200);
+  });
+}
+
+async function createPairingSession(phone, entry) {
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir(phone));
 
   let version;
   try {
     ({ version } = await fetchLatestBaileysVersion());
-  } catch (_) {
-    version = undefined;
+  } catch (e) {
+    console.error('[YAS-TECH] Could not fetch latest Baileys version:', e.message);
   }
 
   const sock = makeWASocket({
@@ -100,17 +127,28 @@ async function createPairingSession(phone) {
     printQRInTerminal: false,
     auth: state,
     browser: ['YAS-TECH', 'Chrome', '1.0.0'],
+    markOnlineOnConnect: false,
+    connectTimeoutMs: 30000,
+    defaultQueryTimeoutMs: 60000,
+    keepAliveIntervalMs: 20000,
   });
 
+  entry.sock = sock;
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect } = update;
-    const s = sessions.get(phone);
     if (connection === 'open') {
       console.log(`[YAS-TECH] Linked: +${phone}`);
-      if (s) s.status = 'linked';
-      try { fs.writeFileSync(path.join(sessionDir(phone), 'linked.json'), JSON.stringify({ phone, linkedAt: new Date().toISOString() })); } catch (_) {}
+      if (sessions.get(phone) === entry) entry.status = 'linked';
+      try {
+        fs.writeFileSync(path.join(sessionDir(phone), 'linked.json'), JSON.stringify({
+          phone,
+          linkedAt: new Date().toISOString(),
+        }));
+      } catch (e) {
+        console.error('[YAS-TECH] Could not write linked marker:', e.message);
+      }
       try {
         const botJid = sock.user.id.split(':')[0] + '@s.whatsapp.net';
         await sock.sendMessage(botJid, {
@@ -118,25 +156,16 @@ async function createPairingSession(phone) {
         });
       } catch (_) {}
     } else if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode;
-      const loggedOut = code === DisconnectReason.loggedOut;
-      console.log(`[YAS-TECH] Socket closed for +${phone} (status ${code}, loggedOut=${loggedOut})`);
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      const loggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
+      console.log(`[YAS-TECH] Socket closed for +${phone} (status ${statusCode}, loggedOut=${loggedOut})`);
+      entry.status = 'closed';
+      entry.code = '';
+      entry.formatted = '';
+      if (sessions.get(phone) === entry) sessions.delete(phone);
       if (loggedOut) {
-        closeSession(phone, { deleteFolder: true });
-      } else if (s && s.status === 'waiting') {
-        if (s.code) {
-          console.log(`[YAS-TECH] Socket closed for +${phone} AFTER code ${s.formatted} was issued — that code is now invalid, user must request a fresh code`);
-          closeSession(phone);
-        } else if (Date.now() < s.expiresAt) {
-          setTimeout(() => {
-            if (sessions.get(phone) === s && s.status === 'waiting' && !s.code && Date.now() < s.expiresAt) {
-              console.log(`[YAS-TECH] Reconnecting pairing socket for +${phone} (no code issued yet)`);
-              createPairingSession(phone).catch(() => {});
-            }
-          }, 5000);
-        } else {
-          closeSession(phone);
-        }
+        // A logged-out auth state cannot be reused for another pairing attempt.
+        try { fs.rmSync(sessionDir(phone), { recursive: true, force: true }); } catch (_) {}
       }
     }
   });
@@ -154,36 +183,75 @@ async function requestLiveCode(phone) {
     err.status = 409;
     throw err;
   }
+
   const existing = sessions.get(phone);
   if (existing && existing.status === 'waiting' && Date.now() < existing.expiresAt - 5000) {
-    return existing;
+    if (existing.code) return existing;
+    if (existing.promise) return existing.promise;
   }
   if (existing) closeSession(phone);
 
-  const sock = await createPairingSession(phone);
-  const entry = { sock, code: '', formatted: '', expiresAt: Date.now() + CODE_TTL_MS, status: 'waiting', createdAt: Date.now() };
+  const entry = {
+    phone,
+    sock: null,
+    code: '',
+    formatted: '',
+    expiresAt: Date.now() + CODE_TTL_MS,
+    status: 'waiting',
+    createdAt: Date.now(),
+    promise: null,
+  };
+  // Register before creating the socket so an early connection.update event
+  // cannot be lost before the session exists in the map.
   sessions.set(phone, entry);
 
-  let lastErr = null;
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  entry.promise = (async () => {
     try {
-      if (attempt === 2) await new Promise(r => setTimeout(r, 3000));
+      const sock = await createPairingSession(phone, entry);
+      await waitForSocketOpen(sock, entry, 15000);
+      // A short settling period avoids racing the initial WebSocket handshake.
+      await new Promise(resolve => setTimeout(resolve, 750));
+      if (entry.status !== 'waiting' || sessions.get(phone) !== entry || !sock.ws || sock.ws.readyState !== 1) {
+        throw new Error('WhatsApp connection closed before a pairing code could be issued');
+      }
+
+      // Request exactly once per socket. Retrying on the same socket after
+      // Connection Closed can produce a code that WhatsApp immediately rejects.
       const raw = await sock.requestPairingCode(phone);
+      if (entry.status !== 'waiting' || sessions.get(phone) !== entry || sock.ws.readyState !== 1) {
+        throw new Error('WhatsApp connection closed while generating the pairing code');
+      }
       entry.code = String(raw || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
       entry.formatted = formatCode(entry.code);
       entry.expiresAt = Date.now() + CODE_TTL_MS;
-      if (!entry.code) throw new Error('WhatsApp returned an empty code');
-      console.log(`[YAS-TECH] Pairing code issued for +${phone} (attempt ${attempt})`);
+      if (!entry.code) throw new Error('WhatsApp returned an empty pairing code');
+
+      // Confirm the socket survived the code request before returning it.
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (entry.status !== 'waiting' || sessions.get(phone) !== entry || sock.ws.readyState !== 1) {
+        entry.code = '';
+        entry.formatted = '';
+        throw new Error('WhatsApp closed the connection immediately after issuing the code. Request a fresh code.');
+      }
+
+      console.log(`[YAS-TECH] Pairing code issued for +${phone}`);
       return entry;
     } catch (e) {
-      lastErr = e;
-      console.error(`[YAS-TECH] requestPairingCode failed for +${phone} (attempt ${attempt}):`, e.message);
+      console.error(`[YAS-TECH] Pairing request failed for +${phone}:`, e.message);
+      if (sessions.get(phone) === entry) sessions.delete(phone);
+      entry.status = 'closed';
+      entry.code = '';
+      entry.formatted = '';
+      try { entry.sock?.end?.(new Error('Pairing request failed')); } catch (_) {}
+      const err = new Error('Could not create a stable WhatsApp pairing connection: ' + e.message + '. Wait briefly and try again.');
+      err.status = 502;
+      throw err;
+    } finally {
+      entry.promise = null;
     }
-  }
-  closeSession(phone);
-  const err = new Error('WhatsApp refused the pairing code: ' + (lastErr?.message || 'Connection Closed') + '. Check the number is a real WhatsApp number, wait 1 minute, then try again — do not spam requests.');
-  err.status = 502;
-  throw err;
+  })();
+
+  return entry.promise;
 }
 
 function sendJson(res, status, obj) {
